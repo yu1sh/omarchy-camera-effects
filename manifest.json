@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "yu1sh.camera-effects",
+  "name": "Camera Effects",
+  "version": "1.0.0",
+  "author": "yu1sh",
+  "license": "MIT",
+  "description": "Quick settings for the omarchy-broadcast virtual camera: background blur and replacement, eye contact and auto-framing from the bar.",
+  "kinds": ["bar-widget"],
+  "entryPoints": { "barWidget": "BarWidget.qml" },
+  "barWidget": {
+    "displayName": "Camera effects",
+    "description": "Shows whether the camera is in use. Click for the effects, right click to switch blur, middle click to turn the camera off.",
+    "category": "Media",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

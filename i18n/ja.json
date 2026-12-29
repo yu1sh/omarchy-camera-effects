@@ -1,0 +1,22 @@
+{
+  "title": "カメラの効果",
+  "status.ready": "使用できます",
+  "status.inUse": "カメラを使用中",
+  "status.off": "カメラはオフです",
+  "status.error": "カメラのエラー",
+  "status.unavailable": "omarchy-broadcast が動いていません",
+  "help.unavailable": "omarchy-broadcast を導入し、次のコマンドで起動してください: systemctl --user enable --now omarchy-broadcastd",
+  "help.noEffects": "効果のモジュールが入っていません。",
+  "picture.choose": "画像を選ぶ",
+  "picture.title": "背景の画像",
+  "effect.background.mode": "背景",
+  "effect.background.mode.none": "オフ",
+  "effect.background.mode.blur": "ぼかし",
+  "effect.background.mode.replace": "画像",
+  "effect.background.blur_strength": "ぼかしの強さ",
+  "effect.eye_contact.enabled": "視線補正",
+  "effect.eye_contact.look_away": "ときどき目をそらす",
+  "effect.auto_frame.enabled": "自動フレーミング",
+  "effect.auto_frame.framing": "顔の大きさ",
+  "effect.video.denoise": "ノイズ除去"
+}
