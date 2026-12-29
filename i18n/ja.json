@@ -15,6 +15,7 @@
   "effect.background.mode.replace": "画像",
   "effect.background.blur_strength": "ぼかしの強さ",
   "effect.eye_contact.enabled": "視線補正",
+  "effect.eye_contact.strength": "視線補正の強さ",
   "effect.eye_contact.look_away": "ときどき目をそらす",
   "effect.auto_frame.enabled": "自動フレーミング",
   "effect.auto_frame.framing": "顔の大きさ",

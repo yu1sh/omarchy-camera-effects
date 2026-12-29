@@ -40,7 +40,7 @@ The icon takes the accent colour while an app uses the camera, and the urgent co
 
 The panel lists the effects that omarchy-broadcast offers on your computer. Background blur and
 pictures work on any processor. Eye contact, auto-framing and noise removal appear when you install
-modules for them. The panel is in English and Japanese; other languages can be added in `i18n/`.
+modules for them; omarchy-ipu6-camera has a module for the first two that needs no NVIDIA card. The panel is in English and Japanese; other languages can be added in `i18n/`.
 
 [omarchy-broadcast-plugin](https://github.com/rsd/omarchy-broadcast-plugin), by the author of
 omarchy-broadcast, is the full control panel, with a live preview, camera settings, the microphone

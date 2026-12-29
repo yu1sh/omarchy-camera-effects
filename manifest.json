@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "yu1sh.camera-effects",
   "name": "Camera Effects",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": "yu1sh",
   "license": "MIT",
   "description": "Quick settings for the omarchy-broadcast virtual camera: background blur and replacement, eye contact and auto-framing from the bar.",

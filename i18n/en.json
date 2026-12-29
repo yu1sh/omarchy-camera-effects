@@ -15,6 +15,7 @@
   "effect.background.mode.replace": "Picture",
   "effect.background.blur_strength": "Blur strength",
   "effect.eye_contact.enabled": "Eye contact",
+  "effect.eye_contact.strength": "Eye contact strength",
   "effect.eye_contact.look_away": "Look away now and then",
   "effect.auto_frame.enabled": "Auto-framing",
   "effect.auto_frame.framing": "Framing",

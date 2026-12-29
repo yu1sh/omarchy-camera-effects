@@ -39,6 +39,7 @@ omarchy plugin add https://github.com/yu1sh/omarchy-camera-effects --enable --ye
 
 パネルには、お使いの環境で omarchy-broadcast が提供する効果が並びます。背景のぼかしと画像は、どのプロセッサーでも
 使えます。視線補正、自動フレーミング、ノイズ除去は、対応するモジュールを入れると表示されます。
+前の2つには、NVIDIA の GPU が要らないモジュールが omarchy-ipu6-camera にあります。
 
 プレビュー、カメラの細かい設定、マイクなども操作したいときは、omarchy-broadcast の作者による
 [omarchy-broadcast-plugin](https://github.com/rsd/omarchy-broadcast-plugin) を使ってください。
