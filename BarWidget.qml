@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import Quickshell
 import Quickshell.Io
 import qs.Commons
 import qs.Commons as Commons
@@ -15,8 +16,17 @@ BarWidget {
   property var model: Model.initial()
   property bool popupOpen: false
   property string commandError: ""
-  // Changes waiting to be sent, by setting id: only the last value of each matters.
+  // Commands waiting to be sent, by what they change: only the last one of each matters.
   property var pending: ({})
+  // What the running command changes.
+  property string sending: ""
+  // By what they change: the last reported value, then the values sent and not reported yet.
+  property var trails: ({})
+  // A setting was written, and the settings were not read since.
+  property bool unread: false
+  property int session: 0
+  // Switches clicked while the settings are being read, by setting id.
+  property var held: []
 
   readonly property var rows: Model.rows(model)
   readonly property bool inUse: model.state === "active" || model.state === "starting"
@@ -34,35 +44,107 @@ BarWidget {
   function close() { popupOpen = false }
 
   function change(id, value) {
+    held = held.filter(function(other) { return other !== id })
+    send(id, ["omarchy-broadcast", "settings", "set", "--", id, Model.argument(value)])
+  }
+
+  function send(key, args) {
     var next = Object.assign({}, pending)
-    next[id] = value
+    delete next[key]
+    next[key] = args
     pending = next
     sendNext()
   }
 
   function sendNext() {
-    var ids = Object.keys(pending)
-    if (command.running || ids.length === 0) return
-    var next = Object.assign({}, pending)
-    delete next[ids[0]]
-    var value = pending[ids[0]]
-    pending = next
-    run(["omarchy-broadcast", "settings", "set", "--", ids[0], Model.argument(value)])
-  }
-
-  function run(args) {
+    var keys = Object.keys(pending)
     if (command.running) return
-    command.command = args
+    if (keys.length === 0) return readSettings()
+    // Turning the camera off must not wait behind queued effect changes.
+    var key = keys.indexOf("camera") >= 0 ? "camera" : keys[0]
+    var next = Object.assign({}, pending)
+    delete next[key]
+    command.command = pending[key]
+    sending = key
+    if (key !== "camera") reader.valid = false
+    var value = reported(key)
+    if (value !== null) trails[key] = (trails[key] || [value]).concat(command.command[command.command.length - 1])
+    pending = next
     command.running = true
   }
 
-  function toggleBlur() {
-    var mode = Model.find(model, "effect.background.mode")
-    if (mode && mode.enabled) change(mode.id, mode.value === "blur" ? "none" : "blur")
+  function reported(key) {
+    if (!model.connected) return null
+    if (key === "camera") return Model.argument(model.enabled)
+    var setting = Model.find(model, key)
+    return setting ? Model.argument(setting.value) : null
+  }
+
+  // The daemon reports a change some time after its command ends, so a second click has to undo
+  // what was asked for and not what was last reported.
+  function upcoming(key) {
+    if (key in pending) return pending[key][pending[key].length - 1]
+    return key in trails ? trails[key][trails[key].length - 1] : reported(key)
+  }
+
+  function setTrail(key, trail) {
+    if (trail.length > 1) trails[key] = trail
+    else delete trails[key]
+  }
+
+  onModelChanged: {
+    if (model.session !== session) {
+      session = model.session
+      reader.valid = false
+      held = []
+      Object.keys(trails).forEach(function(key) {
+        if (!command.running || key !== sending) delete trails[key]
+      })
+    }
+    Object.keys(trails).forEach(function(key) {
+      var value = reported(key)
+      setTrail(key, value === null ? [] : Model.trailReported(trails[key], value, command.running && sending === key))
+    })
+    // A failed read is tried again when there is news, and not in a loop.
+    if (unread) Qt.callLater(sendNext)
+  }
+
+  // The watcher can still deliver a list it read before a write, or skip a change. What is read after
+  // the write settles both.
+  function readSettings() {
+    if (!unread || reader.running) return
+    unread = false
+    reader.valid = true
+    reader.startModel = model
+    reader.running = true
+  }
+
+  function toggleBlur() { toggle(imageId) }
+
+  // While a written value is not confirmed, the click waits for the read that tells what it has to undo.
+  function toggle(id) {
+    var unconfirmed = id in trails && !(id in pending) && !(command.running && sending === id)
+    if (!unconfirmed) return toggleNow(id)
+    held = held.concat(id)
+    sendNext()
+  }
+
+  function toggleNow(id) {
+    var setting = Model.find(model, id)
+    if (!setting || !setting.enabled) return
+    var value = upcoming(id)
+    if (id === imageId) change(id, value === "blur" ? "none" : "blur")
+    else change(id, value !== "on")
+  }
+
+  function releaseHeld() {
+    var ids = held
+    held = []
+    ids.forEach(toggleNow)
   }
 
   function toggleCamera() {
-    if (model.connected) run(["omarchy-broadcast", model.enabled ? "off" : "on"])
+    if (model.connected) send("camera", ["omarchy-broadcast", upcoming("camera") === "on" ? "off" : "on"])
   }
 
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
@@ -91,6 +173,31 @@ BarWidget {
     stderr: StdioCollector { id: commandOutput; waitForEnd: true }
     onExited: function(code) {
       root.commandError = code === 0 ? "" : String(commandOutput.text).trim().slice(0, 300)
+      if (root.sending in root.trails)
+        root.setTrail(root.sending, Model.trailEnded(root.trails[root.sending], code === 0))
+      if (root.sending !== "camera") root.unread = true
+      Qt.callLater(root.sendNext)
+    }
+  }
+
+  Process {
+    id: reader
+    // False once a later write or another daemon makes the output out of date.
+    property bool valid: false
+    property var startModel: null
+    command: ["omarchy-broadcast", "settings", "--json"]
+    stdout: StdioCollector { id: readerOutput; waitForEnd: true }
+    onExited: function(code) {
+      var next = valid && code === 0 ? Model.read(root.model, readerOutput.text) : null
+      if (valid && !next) {
+        root.unread = true
+        if (root.model === startModel) return root.releaseHeld()
+      }
+      if (next) {
+        root.trails = "camera" in root.trails ? { camera: root.trails.camera } : {}
+        root.model = next
+        root.releaseHeld()
+      }
       Qt.callLater(root.sendNext)
     }
   }
@@ -101,7 +208,7 @@ BarWidget {
     stdout: StdioCollector { id: pickerOutput; waitForEnd: true }
     onExited: function(code) {
       var path = String(pickerOutput.text).trim()
-      if (code === 0 && path !== "") root.run(["omarchy-broadcast", "effect", "replace", "--image", path])
+      if (code === 0 && path !== "") root.send("picture", ["omarchy-broadcast", "effect", "replace", "--image", path])
     }
   }
 
@@ -163,7 +270,7 @@ BarWidget {
           cursorRing: false
           checked: row.modelData.value === true
           foreground: root.foreground
-          onToggled: if (row.usable) root.change(row.modelData.id, row.modelData.value !== true)
+          onToggled: if (row.usable) root.toggle(row.modelData.id)
         }
         Label {
           id: amount
@@ -292,7 +399,8 @@ BarWidget {
         }
 
         Repeater {
-          model: root.rows
+          // A plain array would recreate every row on an update, and drop a slider being dragged.
+          model: ScriptModel { values: root.rows; objectProp: "id" }
           delegate: SettingRow { width: content.width }
         }
 
