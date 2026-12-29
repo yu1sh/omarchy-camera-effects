@@ -2,10 +2,10 @@
 
 [日本語](README.ja.md)
 
-Quick settings for your camera, one click from the top bar: blur or replace the background, and
-change how strong the blur is, while a call is running.
+Quick settings for your camera, one click from the top bar: blur or replace the background, correct
+your eye contact, and keep your face in the frame, even while a call is running.
 
-![The panel, with the background choice and the blur strength](docs/panel.png)
+![The panel, with the background, eye contact and auto-framing settings](docs/panel.png)
 
 This plugin is only the controls. The effects come from
 [omarchy-broadcast](https://github.com/rsd/omarchy-broadcast), a virtual camera daemon.
@@ -40,7 +40,8 @@ The icon takes the accent colour while an app uses the camera, and the urgent co
 
 The panel lists the effects that omarchy-broadcast offers on your computer. Background blur and
 pictures work on any processor. Eye contact, auto-framing and noise removal appear when you install
-modules for them; omarchy-ipu6-camera has a module for the first two that needs no NVIDIA card. The panel is in English and Japanese; other languages can be added in `i18n/`.
+modules for them; omarchy-ipu6-camera has a module for the first two that needs no NVIDIA card.
+The panel is in English and Japanese; other languages can be added in `i18n/`.
 
 [omarchy-broadcast-plugin](https://github.com/rsd/omarchy-broadcast-plugin), by the author of
 omarchy-broadcast, is the full control panel, with a live preview, camera settings, the microphone
