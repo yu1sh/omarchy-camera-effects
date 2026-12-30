@@ -110,6 +110,129 @@ test("a command that failed or changed nothing waits for no report", () => {
   assert.deepEqual(Model.trailEnded(["on", "on"], true), ["on"])
 })
 
+test("the consumers are counted, and a missing or bad count is not zero", () => {
+  const counts = (extra) => {
+    const model = feed(state(extra))
+    return [model.consumers, model.previewConsumers, model.interfaceRevision]
+  }
+  assert.deepEqual(counts({ consumers: 2, preview_consumers: 1, interface_revision: 28 }), [2, 1, 28])
+  assert.deepEqual(counts({ consumers: 0 }), [0, 0, 0])
+  assert.deepEqual(counts({ consumers: 1.9, preview_consumers: 1.2, interface_revision: 5.5 }), [1, 1, 5])
+  assert.deepEqual(counts({}), [null, 0, 0])
+  for (const bad of [-1, "2", null, true, [1], {}])
+    assert.deepEqual(counts({ consumers: bad, preview_consumers: bad, interface_revision: bad }), [null, 0, 0])
+  assert.equal(feed('{"type":"state","enabled":true,"consumers":1e999}').consumers, null)
+})
+
+test("a state line drops a count it does not carry, and a snapshot also the revision", () => {
+  const model = feed(state({ consumers: 2, preview_consumers: 1, interface_revision: 28 }))
+  const next = Model.apply(model, state())
+  assert.deepEqual([next.consumers, next.previewConsumers, next.interfaceRevision], [null, 0, 28])
+  const restarted = Model.apply(model, line({ type: "snapshot", state: "idle", enabled: true }))
+  assert.deepEqual([restarted.consumers, restarted.previewConsumers, restarted.interfaceRevision], [null, 0, 0])
+  assert.deepEqual(Model.apply(model, line({ type: "error", code: "daemon-not-running" })), Model.initial())
+})
+
+test("usage tells apps from previews", () => {
+  const usage = (extra) => Model.usage(feed(state(extra)))
+  const active = { state: "active" }
+  assert.equal(usage({ ...active, consumers: 1, preview_consumers: 0 }), "app")
+  assert.equal(usage({ ...active, consumers: 1, preview_consumers: 1 }), "preview")
+  assert.equal(usage({ ...active, consumers: 3, preview_consumers: 3 }), "preview")
+  assert.equal(usage({ ...active, consumers: 2, preview_consumers: 1 }), "app")
+  // The camera keeps running for a while after the last consumer left.
+  assert.equal(usage({ ...active, consumers: 0, preview_consumers: 0 }), "idle")
+  assert.equal(usage({ ...active, enabled: false, consumers: 1 }), "idle")
+})
+
+test("usage follows the state when the daemon reports no count", () => {
+  const usage = (extra) => Model.usage(feed(state(extra)))
+  assert.equal(usage({ state: "active" }), "app")
+  assert.equal(usage({ state: "starting" }), "app")
+  assert.equal(usage({ state: "idle" }), "idle")
+  assert.equal(usage({ state: "active", consumers: "1" }), "app")
+  assert.equal(usage({ state: "active", enabled: false }), "idle")
+})
+
+test("nobody uses a camera that is not connected", () => {
+  assert.equal(Model.usage(null), "idle")
+  assert.equal(Model.usage(Model.initial()), "idle")
+  assert.equal(Model.usage(feed(state({ consumers: 1 }), line({ type: "error" }))), "idle")
+})
+
+const runtimeDir = "/run/user/1000"
+const frameFile = runtimeDir + "/omarchy-broadcast/preview.jpg"
+
+test("only a clean absolute path is a frame path", () => {
+  assert.equal(Model.previewPath(frameFile), frameFile)
+  assert.equal(Model.previewPath("/tmp/A.JPEG"), "/tmp/A.JPEG")
+  assert.equal(Model.previewPath("/tmp/a..b.jpg"), "/tmp/a..b.jpg")
+  for (const bad of [undefined, null, 3, {}, "", "a.jpg", "file:///a.jpg", "/a/../b.jpg", "/..", "/a\n.jpg", "/a\u0000.jpg",
+    "/a\u007f.jpg", "/a.png", "/a.jpg/"])
+    assert.equal(Model.previewPath(bad), "")
+})
+
+test("a path that is too long is refused, not clipped", () => {
+  const long = (length) => "/" + "a".repeat(length - 5) + ".jpg"
+  // The limit is on the JSON UTF-8 bytes, with its two quotes.
+  assert.equal(Model.previewPath(long(3966)), long(3966))
+  assert.equal(Model.previewPath(long(3967)), "")
+  const wide = "/" + "あ".repeat(1320) + ".jpg"
+  assert.equal(Model.previewPath(wide), wide)
+  assert.equal(Model.previewPath("/" + "あ".repeat(1321) + ".jpg"), "")
+})
+
+test("the frame file is the canonical preview path in the runtime dir", () => {
+  for (const dir of [runtimeDir, runtimeDir + "/", runtimeDir + "//"])
+    assert.equal(Model.previewPath(frameFile, { runtimeDir: dir }), frameFile)
+  for (const bad of ["/etc/a.jpg", runtimeDir + "/a.jpg", runtimeDir + "/omarchy-broadcast/",
+    runtimeDir + "/omarchy-broadcast/other.jpg", runtimeDir + "/omarchy-broadcast/not-jpeg",
+    runtimeDir + "/omarchy-broadcast/sub/preview.jpg", runtimeDir + "/omarchy-broadcast-x/preview.jpg",
+    runtimeDir + "/omarchy-broadcast/../preview.jpg", "/x" + frameFile])
+    assert.equal(Model.previewPath(bad, { runtimeDir }), "")
+  assert.equal(Model.previewPath("/tmp/a.jpg", { runtimeDir: "" }), "/tmp/a.jpg")
+})
+
+test("an expected path must match exactly", () => {
+  assert.equal(Model.previewPath(frameFile, { runtimeDir, expectedPath: frameFile }), frameFile)
+  assert.equal(Model.previewPath(runtimeDir + "/omarchy-broadcast/b.jpg", { runtimeDir, expectedPath: frameFile }), "")
+  assert.equal(Model.previewPath(frameFile, { runtimeDir, expectedPath: "" }), frameFile)
+})
+
+test("preview lines tell whether frames come, and from where", () => {
+  const parse = (event) => Model.parsePreview(line({ type: "preview", ...event }), { runtimeDir })
+  assert.deepEqual(parse({ active: true, fps: 15, path: frameFile }), { type: "preview", active: true, path: frameFile, fps: 15 })
+  for (const fps of [undefined, "15", 0, -1])
+    assert.equal(parse({ active: true, fps, path: frameFile }).fps, 0)
+  assert.deepEqual(parse({ active: false }), { type: "preview", active: false, path: "", fps: 0 })
+  for (const bad of [{}, { active: "true", path: frameFile }, { active: 1, path: frameFile }, { active: true },
+    { active: true, path: "/etc/a.jpg" }])
+    assert.equal(parse(bad), null)
+})
+
+test("frame lines need a whole number from 1 and the path of the preview", () => {
+  const parse = (seq, path = frameFile) => Model.parsePreview(line({ type: "frame", seq, path }), { expectedPath: frameFile })
+  assert.deepEqual(parse(7), { type: "frame", seq: 7, path: frameFile })
+  for (const bad of [undefined, null, "1", 0, -1, 1.5]) assert.equal(parse(bad), null)
+  assert.equal(Model.parsePreview('{"type":"frame","seq":1e999,"path":"/a.jpg"}'), null)
+  assert.equal(parse(1, runtimeDir + "/omarchy-broadcast/b.jpg"), null)
+})
+
+test("preview errors keep their text as it is, up to 300 characters", () => {
+  const parse = (event) => Model.parsePreview(line({ type: "error", ...event }))
+  for (const code of ["daemon-not-running", "unsupported-daemon", "preview-path-too-long", "dbus-error", "new-code"])
+    assert.deepEqual(parse({ code, error: "x" }), { type: "error", code, error: "x" })
+  assert.deepEqual(parse({ code: 3 }), { type: "error", code: "dbus-error", error: "" })
+  assert.equal(parse({ error: "x".repeat(400) }).error.length, 300)
+  // The panel shows it as plain text.
+  assert.equal(parse({ error: "<img src='x'><b>a</b>" }).error, "<img src='x'><b>a</b>")
+})
+
+test("other preview lines are ignored", () => {
+  for (const bad of ["", "{", "null", "[]", "3", '"frame"', "{}", line({ type: "stats", path: frameFile })])
+    assert.equal(Model.parsePreview(bad), null)
+})
+
 test("the catalogs have the same keys", () => {
   const keys = (code) => Object.keys(JSON.parse(fs.readFileSync(path.join(__dirname, "../i18n", code + ".json"))))
   assert.deepEqual(keys("ja"), keys("en"))

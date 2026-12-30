@@ -3,11 +3,15 @@
 
 function initial() {
   return { connected: false, state: "", enabled: true, error: "", warning: "", camera: "", settings: [], incoming: null,
-    rev: 0, session: 0 }
+    rev: 0, session: 0, consumers: null, previewConsumers: 0, interfaceRevision: 0 }
 }
 
 function text(value) {
   return typeof value === "string" ? value.slice(0, 300) : ""
+}
+
+function count(value, fallback) {
+  return typeof value === "number" && isFinite(value) && value >= 0 ? Math.floor(value) : fallback
 }
 
 function setting(raw) {
@@ -43,6 +47,10 @@ function apply(model, line) {
     next.error = text(event.error)
     next.warning = text(event.warning)
     next.camera = text(event.active_camera_name)
+    // An older daemon reports no count, which is not the same as nobody using the camera.
+    next.consumers = count(event.consumers, null)
+    next.previewConsumers = count(event.preview_consumers, 0)
+    next.interfaceRevision = count(event.interface_revision, event.type === "snapshot" ? 0 : model.interfaceRevision)
     if (event.type === "snapshot") {
       // It can be from another daemon, which counts from the start again.
       next.incoming = null
@@ -124,4 +132,49 @@ function trailEnded(trail, ok) {
   return !ok || trail[trail.length - 1] === trail[trail.length - 2] ? trail.slice(0, -1) : trail
 }
 
-if (typeof module !== "undefined") module.exports = { initial, apply, read, rows, find, argument, trailReported, trailEnded }
+// Who uses the camera: "app", "preview" when only previews do, or "idle".
+function usage(model) {
+  if (!model || !model.connected || !model.enabled) return "idle"
+  if (model.consumers === null) return model.state === "active" || model.state === "starting" ? "app" : "idle"
+  // The previews are part of the consumers.
+  if (model.consumers > model.previewConsumers) return "app"
+  return model.previewConsumers > 0 ? "preview" : "idle"
+}
+
+function utf8Length(value) {
+  return encodeURIComponent(value).replace(/%[0-9A-F]{2}/gi, "_").length
+}
+
+// The path of the frame file when it is one the panel may load, or "". It is never clipped: a clipped
+// path names another file. options: { runtimeDir, expectedPath }, the strictest one given counts.
+function previewPath(raw, options) {
+  if (typeof raw !== "string" || raw === "" || utf8Length(JSON.stringify(raw)) > 3968) return ""
+  if (raw[0] !== "/" || /[\x00-\x1f\x7f]/.test(raw) || raw.split("/").indexOf("..") >= 0) return ""
+  var expected = options && options.expectedPath
+  if (typeof expected === "string" && expected !== "") return raw === expected ? raw : ""
+  var runtimeDir = options && options.runtimeDir
+  if (typeof runtimeDir === "string" && runtimeDir[0] === "/") {
+    var canonical = runtimeDir.replace(/\/+$/, "") + "/omarchy-broadcast/preview.jpg"
+    return raw === canonical ? raw : ""
+  }
+  return /\.jpe?g$/i.test(raw) ? raw : ""
+}
+
+// Reads a line of `omarchy-broadcast preview --json`. Returns null for a line that says nothing usable.
+function parsePreview(line, options) {
+  var event
+  try { event = JSON.parse(line) } catch (e) { return null }
+  if (!event || typeof event !== "object") return null
+  if (event.type === "error") return { type: "error", code: text(event.code) || "dbus-error", error: text(event.error) }
+  if (event.type === "preview" && event.active === false) return { type: "preview", active: false, path: "", fps: 0 }
+  var path = previewPath(event.path, options)
+  if (path === "") return null
+  if (event.type === "preview" && event.active === true)
+    return { type: "preview", active: true, path: path, fps: count(event.fps, 0) }
+  if (event.type === "frame" && count(event.seq, 0) >= 1 && Math.floor(event.seq) === event.seq)
+    return { type: "frame", seq: event.seq, path: path }
+  return null
+}
+
+if (typeof module !== "undefined") module.exports = { initial, apply, read, rows, find, argument, trailReported, trailEnded,
+  usage, previewPath, parsePreview }

@@ -27,9 +27,14 @@ BarWidget {
   property int session: 0
   // Switches clicked while the settings are being read, by setting id.
   property var held: []
+  // Clicks on the camera switch while its state is being read.
+  property int heldCamera: 0
 
   readonly property var rows: Model.rows(model)
-  readonly property bool inUse: model.state === "active" || model.state === "starting"
+  readonly property string usage: Model.usage(model)
+  readonly property bool capturing: model.connected && model.enabled && (model.state === "active" || model.state === "starting")
+  readonly property bool inUse: usage === "app"
+  readonly property bool previewing: usage === "preview"
   readonly property color foreground: Commons.Color.popups.text
   readonly property color dim: Qt.darker(foreground, 1.4)
   readonly property string imageId: "effect.background.mode"
@@ -38,7 +43,7 @@ BarWidget {
     if (!model.connected) return strings.t("status.unavailable")
     if (!model.enabled) return strings.t("status.off")
     if (model.state === "error" || model.error !== "") return strings.t("status.error")
-    return strings.t(inUse ? "status.inUse" : "status.ready")
+    return strings.t(inUse ? "status.inUse" : previewing ? "status.previewing" : "status.ready")
   }
 
   function close() { popupOpen = false }
@@ -97,6 +102,7 @@ BarWidget {
       session = model.session
       reader.valid = false
       held = []
+      heldCamera = 0
       Object.keys(trails).forEach(function(key) {
         if (!command.running || key !== sending) delete trails[key]
       })
@@ -122,9 +128,13 @@ BarWidget {
   function toggleBlur() { toggle(imageId) }
 
   // While a written value is not confirmed, the click waits for the read that tells what it has to undo.
+  // Later clicks wait behind it, even when a report confirms the value in the meantime.
+  function unconfirmed(key) {
+    return key in trails && !(key in pending) && !(command.running && sending === key)
+  }
+
   function toggle(id) {
-    var unconfirmed = id in trails && !(id in pending) && !(command.running && sending === id)
-    if (!unconfirmed) return toggleNow(id)
+    if (!unconfirmed(id) && held.indexOf(id) < 0) return toggleNow(id)
     held = held.concat(id)
     sendNext()
   }
@@ -144,7 +154,15 @@ BarWidget {
   }
 
   function toggleCamera() {
-    if (model.connected) send("camera", ["omarchy-broadcast", upcoming("camera") === "on" ? "off" : "on"])
+    if (!model.connected) return
+    if (!unconfirmed("camera") && heldCamera === 0) return switchCamera(upcoming("camera"))
+    // Its reports carry no count, so one that was skipped cannot be told from one that is late.
+    heldCamera++
+    cameraReader.running = true
+  }
+
+  function switchCamera(current) {
+    send("camera", ["omarchy-broadcast", current === "on" ? "off" : "on"])
   }
 
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
@@ -203,6 +221,20 @@ BarWidget {
   }
 
   Process {
+    id: cameraReader
+    command: ["omarchy-broadcast", "status", "--json"]
+    stdout: StdioCollector { id: cameraOutput; waitForEnd: true }
+    onExited: function(code) {
+      var clicks = root.heldCamera
+      root.heldCamera = 0
+      var read = Model.apply(Model.initial(), cameraOutput.text)
+      // Two clicks undo each other.
+      if (clicks % 2 === 1)
+        root.switchCamera(code === 0 && read.connected ? Model.argument(read.enabled) : root.upcoming("camera"))
+    }
+  }
+
+  Process {
     id: picker
     command: ["omarchy-file-select", "--title", strings.t("picture.title"), "--extensions", "jpg jpeg png webp"]
     stdout: StdioCollector { id: pickerOutput; waitForEnd: true }
@@ -217,7 +249,7 @@ BarWidget {
     anchors.fill: parent
     bar: root.bar
     text: root.model.connected && root.model.enabled ? "󰖠" : "󱜷"
-    active: root.inUse || root.model.error !== ""
+    active: root.capturing || root.model.error !== ""
     activeColor: root.model.error !== "" ? Commons.Color.urgent : Commons.Color.accent
     dimmed: !root.model.connected || !root.model.enabled
     tooltipText: root.status
@@ -396,6 +428,18 @@ BarWidget {
           text: root.model.connected
             ? (root.commandError || root.model.error || root.model.warning)
             : strings.t("help.unavailable")
+        }
+
+        CameraPreview {
+          visible: root.model.connected
+          width: parent.width
+          translations: strings
+          active: root.popupOpen && root.model.connected
+          cameraEnabled: root.model.enabled
+          daemonState: root.model.state
+          supported: root.model.interfaceRevision === 0 || root.model.interfaceRevision >= 5
+          foreground: root.foreground
+          dim: root.dim
         }
 
         Repeater {
